@@ -48,3 +48,9 @@ Expo SDK 57はNode.js 22.13以上を必要とします。Expo CLIはprojectの `
 ## Contributor boundary
 
 実装の正本はこのGit repositoryです。AI Memory、個人のメモ、端末のデータベース、health/device data、バックアップ、認証情報はこのrepositoryへコピーしないでください。公開レビューやissueには、再現に必要な最小限の一般化された情報だけを含め、個人データやsecretを貼り付けないでください。
+
+## CI と GitHub Pages
+
+ブランチへの push と PR では、型検査、単体テスト、Web 書き出し、PWA 検査、Chromium E2E、依存監査を実行します。監査は Critical 以上で失敗します。CI の成功だけでは公開や実機の動作を確認できません。
+
+Pages の公開は自動では行いません。管理者が既存の Pages 配信設定と公開方針を確認し、リポジトリ変数 `PAGES_ENABLED` を `true` にした場合に限り、main から Pages ワークフローを手動で実行して `publish` を選択できます。同一実行内で検査した dist を配信し、Pages 自体の有効化は行いません。
