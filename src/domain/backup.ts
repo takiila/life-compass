@@ -93,13 +93,8 @@ export function parseBackup(value: unknown): AppBackupV3 {
   if (value && typeof value === 'object') {
     const envelope = value as Record<string, unknown>;
     if (envelope.format === 'life-compass-backup' && envelope.version === 2) {
-      // Verify the v2 record collections before migration supplies defaults for newer fields.
-      z.object({
-        schemaVersion: z.literal(2), checkIns: z.array(z.unknown()), studySessions: z.array(z.unknown()),
-        measurements: z.array(z.unknown()), workouts: z.array(z.unknown()), recoveries: z.array(z.unknown()),
-        journey: z.array(z.unknown()), healthSamples: z.array(z.unknown()),
-      }).parse(envelope.state);
-      return backupSchema.parse({ format: 'life-compass-backup', version: 3, exportedAt: String(envelope.exportedAt), note: typeof envelope.note === 'string' ? envelope.note : undefined, state: normalizeStateV3(envelope.state) }) as AppBackupV3;
+      if ((envelope.state as { schemaVersion?: unknown } | null)?.schemaVersion !== 2) throw current.error;
+      return backupSchema.parse({ format: 'life-compass-backup', version: 3, exportedAt: String(envelope.exportedAt), note: typeof envelope.note === 'string' ? envelope.note : undefined, state: parseStoredState(envelope.state) }) as AppBackupV3;
     }
     // A damaged modern backup must never be reduced to just legacy measurements and workouts.
     if (envelope.version !== 1 && (envelope.format === 'life-compass-backup' || envelope.version !== undefined)) throw current.error;
@@ -109,7 +104,18 @@ export function parseBackup(value: unknown): AppBackupV3 {
   throw current.error;
 }
 
-export function parseStateSnapshot(payload: string): AppState { return normalizeStateV3(JSON.parse(payload)); }
+export function parseStoredState(value: unknown): AppState {
+  // Validate shared collections before migration can supply defaults for newer fields.
+  z.object({
+    schemaVersion: z.union([z.literal(2), z.literal(3)]),
+    checkIns: z.array(z.unknown()), studySessions: z.array(z.unknown()),
+    measurements: z.array(z.unknown()), workouts: z.array(z.unknown()), recoveries: z.array(z.unknown()),
+    journey: z.array(z.unknown()), healthSamples: z.array(z.unknown()),
+  }).parse(value);
+  return normalizeStateV3(value);
+}
+
+export function parseStateSnapshot(payload: string): AppState { return parseStoredState(JSON.parse(payload)); }
 export function backupCounts(state: AppState): Record<string, number> { return { studySessions: state.studySessions.length, measurements: state.measurements.length, workouts: state.workouts.length, recoveries: state.recoveries.length, dailyTrainingPlans: state.dailyTrainingPlans.length, dailyReflections: state.dailyReflections.length, weeklyAdjustments: state.weeklyAdjustments.length, formHistory: state.formHistory.length, journey: state.journey.length }; }
 
 export function prepareRestore(current: AppState, backup: AppBackupV3): AppState {

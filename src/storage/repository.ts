@@ -1,7 +1,7 @@
 import { Q } from '@nozbe/watermelondb';
 
 import { DEFAULT_STATE } from '@/src/domain/defaults';
-import { normalizeStateV3 } from '@/src/domain/backup';
+import { readState } from './readState';
 import { AppState } from '@/src/domain/types';
 
 import { getDatabase } from './database';
@@ -10,20 +10,14 @@ import { AppStateRecord } from './model';
 
 const ROOT_KEY = 'root';
 
-function normalizeState(value: unknown): AppState {
-  return normalizeStateV3(value);
-}
-
 export async function loadState(): Promise<AppState> {
   const database = getDatabase();
   const records = await database.get<AppStateRecord>('app_state').query(Q.where('key', ROOT_KEY)).fetch();
-  if (records[0]) {
-    try { return normalizeState(JSON.parse(String((records[0]._raw as Record<string, unknown>).payload))); } catch { /* use recovery below */ }
-  }
-  const migrated = await migrateLegacyState();
-  const initial = migrated ?? DEFAULT_STATE;
-  await saveState(initial);
-  return initial;
+  return readState(records.map(record => (record._raw as Record<string, unknown>).payload), async () => {
+    const initial = (await migrateLegacyState()) ?? DEFAULT_STATE;
+    await saveState(initial);
+    return initial;
+  });
 }
 
 export async function saveState(state: AppState): Promise<void> {
