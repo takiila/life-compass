@@ -1,7 +1,7 @@
 import * as Haptics from 'expo-haptics';
 import { createContext, PropsWithChildren, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 
-import { backupCounts, createBackup, parseBackup, parseStateSnapshot } from '@/src/domain/backup';
+import { createBackup, parseBackup, prepareRestore, undoRestore } from '@/src/domain/backup';
 import { DEFAULT_STATE, createId } from '@/src/domain/defaults';
 import { canAward, xpFor } from '@/src/domain/journey';
 import { adjustDailyPlan, buildDailyTrainingPlan, completePlanItem, PlanAdjustment, planProgress, upsertDailyTrainingPlan } from '@/src/domain/dailyTrainingPlan';
@@ -140,19 +140,14 @@ export function AppStateProvider({ children }: PropsWithChildren) {
       const text = await pickBackupFile();
       if (!text) return 'ファイルは選択されませんでした。';
       const backup = parseBackup(JSON.parse(text));
-      const restored: AppState = {
-        ...backup.state,
-        restoreAudits: [{ id: createId('restore'), restoredAt: new Date().toISOString(), sourceVersion: backup.version, counts: backupCounts(backup.state) }, ...backup.state.restoreAudits].slice(0, 5),
-        restoreSnapshots: [{ id: createId('snapshot'), createdAt: new Date().toISOString(), payload: JSON.stringify(state) }, ...(backup.state.restoreSnapshots ?? [])].slice(0, 5),
-      };
+      const restored = prepareRestore(state, backup);
       await persistenceQueue.enqueue(restored);
       setState(restored);
       return 'バックアップを検証し、復元しました。';
     },
     restorePreviousSnapshot: async () => {
-      const snapshot = state.restoreSnapshots[0];
-      if (!snapshot) return '戻せる復元前スナップショットはありません。';
-      const restored = parseStateSnapshot(snapshot.payload);
+      const restored = undoRestore(state);
+      if (!restored) return '戻せる復元前スナップショットはありません。';
       await persistenceQueue.enqueue(restored);
       setState(restored);
       return '直前の復元前スナップショットへ戻しました。';

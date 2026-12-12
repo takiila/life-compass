@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createBackup, parseBackup } from '../src/domain/backup';
+import { createBackup, parseBackup, prepareRestore, undoRestore } from '../src/domain/backup';
 import { DEFAULT_STATE } from '../src/domain/defaults';
 
 describe('backup schema', () => {
@@ -10,6 +10,34 @@ describe('backup schema', () => {
       restoreSnapshots: [{ id: 'snapshot-1', createdAt: new Date().toISOString(), payload: JSON.stringify({ private: 'old data' }) }],
     });
     expect(backup.state.restoreSnapshots).toEqual([]);
+  });
+  it('does not silently convert corrupt or unsupported backups to partial legacy data', () => {
+    const backup = createBackup({ ...DEFAULT_STATE, measurements: [
+      { id: 'sample', measuredAt: new Date().toISOString(), weightKg: 70, source: 'manual' },
+    ] });
+    expect(() => parseBackup({ ...backup, exportedAt: 'invalid' })).toThrow();
+    expect(() => parseBackup({ ...backup, version: 4 })).toThrow();
+    expect(() => parseBackup({ ...backup, version: 2, state: 'bad' })).toThrow();
+    expect(() => parseBackup({ ...backup, version: 2, state: { schemaVersion: 2 } })).toThrow();
+  });
+  it('keeps five local snapshots without nesting or importing another device’s undo history', () => {
+    let state = DEFAULT_STATE;
+    for (let i = 1; i <= 8; i++) {
+      const backup = createBackup({ ...DEFAULT_STATE, heightCm: 150 + i });
+      backup.state.restoreSnapshots = [{ id: 'foreign', createdAt: backup.exportedAt, payload: '{}' }];
+      state = prepareRestore(state, backup);
+    }
+    expect(state.restoreSnapshots).toHaveLength(5);
+    expect(state.restoreAudits).toHaveLength(5);
+    for (const snapshot of state.restoreSnapshots) {
+      expect(snapshot.id).not.toBe('foreign');
+      expect(JSON.parse(snapshot.payload).restoreSnapshots).toEqual([]);
+    }
+    for (let i = 7; i >= 3; i--) {
+      state = undoRestore(state)!;
+      expect(state.heightCm).toBe(150 + i);
+    }
+    expect(undoRestore(state)).toBeUndefined();
   });
   it('rejects unsafe weight values', () => { const backup = createBackup({ ...DEFAULT_STATE, measurements: [{ id: 'x', measuredAt: new Date().toISOString(), weightKg: -1, source: 'manual' }] }); expect(() => parseBackup(backup)).toThrow(); });
   it('rejects duplicate IDs and orphan health references', () => {
