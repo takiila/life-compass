@@ -54,3 +54,10 @@ docs/superpowers/
 # generated native folders
 /ios
 /android
+
+# Local user data and exports
+life-compass-backup-*.json
+*.sqlite*
+*.db
+*.db-wal
+*.db-shm

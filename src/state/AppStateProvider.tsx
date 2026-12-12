@@ -1,7 +1,7 @@
 import * as Haptics from 'expo-haptics';
 import { createContext, PropsWithChildren, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 
-import { backupCounts, createBackup, parseBackup, parseStateSnapshot } from '@/src/domain/backup';
+import { createBackup, parseBackup, prepareRestore, undoRestore } from '@/src/domain/backup';
 import { DEFAULT_STATE, createId } from '@/src/domain/defaults';
 import { canAward, xpFor } from '@/src/domain/journey';
 import { adjustDailyPlan, buildDailyTrainingPlan, completePlanItem, PlanAdjustment, planProgress, upsertDailyTrainingPlan } from '@/src/domain/dailyTrainingPlan';
@@ -65,11 +65,12 @@ const Context = createContext<ContextValue | undefined>(undefined);
 export function AppStateProvider({ children }: PropsWithChildren) {
   const [state, setState] = useState<AppState>(DEFAULT_STATE);
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [error, setError] = useState<string>();
   const persistenceQueue = useMemo(() => createPersistenceQueue(saveState, (cause) => setError(cause instanceof Error ? cause.message : '保存に失敗しました。')), []);
 
   useEffect(() => {
-    loadState().then(setState).catch((cause) => setError(cause instanceof Error ? cause.message : '端末データを読み込めませんでした。')).finally(() => setLoading(false));
+    loadState().then(setState).catch(() => setLoadFailed(true)).finally(() => setLoading(false));
   }, []);
 
   const commit = useCallback((update: (current: AppState) => AppState) => {
@@ -140,20 +141,17 @@ export function AppStateProvider({ children }: PropsWithChildren) {
       const text = await pickBackupFile();
       if (!text) return 'ファイルは選択されませんでした。';
       const backup = parseBackup(JSON.parse(text));
-      const restored: AppState = {
-        ...backup.state,
-        restoreAudits: [{ id: createId('restore'), restoredAt: new Date().toISOString(), sourceVersion: backup.version, counts: backupCounts(backup.state) }, ...backup.state.restoreAudits].slice(0, 5),
-        restoreSnapshots: [{ id: createId('snapshot'), createdAt: new Date().toISOString(), payload: JSON.stringify(state) }, ...(backup.state.restoreSnapshots ?? [])].slice(0, 5),
-      };
-      await persistenceQueue.enqueue(restored);
+      const restored = prepareRestore(state, backup);
+      try { await persistenceQueue.enqueue(restored); }
+      catch { return '保存できなかったため、復元を完了できませんでした。'; }
       setState(restored);
       return 'バックアップを検証し、復元しました。';
     },
     restorePreviousSnapshot: async () => {
-      const snapshot = state.restoreSnapshots[0];
-      if (!snapshot) return '戻せる復元前スナップショットはありません。';
-      const restored = parseStateSnapshot(snapshot.payload);
-      await persistenceQueue.enqueue(restored);
+      const restored = undoRestore(state);
+      if (!restored) return '戻せる復元前スナップショットはありません。';
+      try { await persistenceQueue.enqueue(restored); }
+      catch { return '保存できなかったため、復元を完了できませんでした。'; }
       setState(restored);
       return '直前の復元前スナップショットへ戻しました。';
     },
@@ -251,6 +249,8 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     if (!loading && state.settings.haptics) Haptics.selectionAsync().catch(() => undefined);
   }, [state.mode, state.settings.haptics, loading]);
 
+  if (loading) return null;
+  if (loadFailed) throw new Error('端末データを読み込めなかったため、書き込みを停止しました。データを消去せず、アプリを再起動してください。');
   return <Context.Provider value={{ state, loading, error, actions }}>{children}</Context.Provider>;
 }
 

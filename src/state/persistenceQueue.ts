@@ -2,8 +2,9 @@ export function createPersistenceQueue<T>(save: (value: T) => Promise<void>, onE
   let pending: Promise<void> = Promise.resolve();
   return {
     enqueue(value: T) {
-      pending = pending.then(() => save(value)).catch((error) => { onError?.(error); });
-      return pending;
+      const write = pending.then(() => save(value));
+      pending = write.catch((error) => { onError?.(error); });
+      return write;
     },
     flush() { return pending; },
   };

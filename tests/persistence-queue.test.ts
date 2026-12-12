@@ -28,3 +28,11 @@ describe('AppState persistence queue', () => {
     expect(errors).toHaveLength(1);
   });
 });
+
+it('rejects the failed write for the restore caller while allowing the next save', async () => {
+  const queue = createPersistenceQueue(async (value: number) => {
+    if (value === 1) throw new Error('storage unavailable');
+  });
+  await expect(queue.enqueue(1)).rejects.toThrow('storage unavailable');
+  await expect(queue.enqueue(2)).resolves.toBeUndefined();
+});
